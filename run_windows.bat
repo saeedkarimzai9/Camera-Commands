@@ -48,8 +48,14 @@ if not exist "models\hand_landmarker.task" (
     echo Downloading the official MediaPipe hand-tracking model...
     powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' -OutFile 'models/hand_landmarker.task' -UseBasicParsing; exit 0 } catch { Write-Host $_; exit 1 }"
     if errorlevel 1 (
+        if exist "models\hand_landmarker.task" del "models\hand_landmarker.task"
         echo ERROR: Could not download the hand model.
         echo Check your internet connection, then run this file again.
+        pause
+        exit /b 1
+    )
+    if not exist "models\hand_landmarker.task" (
+        echo ERROR: The hand model download did not create the expected file.
         pause
         exit /b 1
     )
