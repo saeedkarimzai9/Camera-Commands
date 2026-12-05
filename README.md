@@ -29,13 +29,12 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 1. Install Python from https://www.python.org/downloads/ and enable **Add Python to PATH**.
 2. Install OBS Studio from https://obsproject.com/ and start **OBS Virtual Camera**.
 3. Download or clone this repository.
-4. Double-click `run_windows.bat`. It creates a virtual environment and installs the packages in `requirements.txt`.
+4. Double-click `run_windows.bat`. It creates a virtual environment, installs the packages, and downloads the hand-tracking model. The first setup needs an internet connection.
 5. In Camera Commands, choose your camera and press **Start camera**.
 
 ## Use hand tracking and Music Mode
 
-1. Run `run_windows.bat` once while connected to the internet. It installs the packages and downloads the official hand-landmarker model automatically.
-2. Turn on **Track hands (21 landmarks per hand)**.
+1. Turn on **Track hands (21 landmarks per hand)**.
 3. Start the camera. Your hand skeletons should appear in the preview and virtual-camera feed.
 4. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
 5. Pinch your thumb and index finger together on each hand. A string appears between the two pinch points.
