@@ -1,7 +1,6 @@
 import math
 import queue
 from pathlib import Path
-import queue
 import threading
 import time
 import tkinter as tk
