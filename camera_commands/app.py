@@ -424,7 +424,8 @@ class CameraCommands:
             cv2.circle(frame, point, 4, (255, 170, 40), -1, cv2.LINE_AA)
         return points
 
-    def _apply_menu_action(self, action):
+    def _apply_menu_action(self, action_data):
+        action, menu_point = action_data if isinstance(action_data, tuple) else (action_data, None)
         if action == "UNDO" and self.undo_stack:
             self.redo_stack.append(list(self.persistent_strings))
             self.persistent_strings = self.undo_stack.pop()
@@ -434,7 +435,18 @@ class CameraCommands:
         elif action == "REMOVE" and self.persistent_strings:
             self.undo_stack.append(list(self.persistent_strings))
             self.redo_stack.clear()
-            self.persistent_strings.pop()
+            if menu_point is None:
+                self.persistent_strings.pop()
+            else:
+                mx, my = menu_point
+                nearest = min(
+                    range(len(self.persistent_strings)),
+                    key=lambda i: math.hypot(
+                        (self.persistent_strings[i][0][0] + self.persistent_strings[i][1][0]) / 2 - mx,
+                        (self.persistent_strings[i][0][1] + self.persistent_strings[i][1][1]) / 2 - my,
+                    ),
+                )
+                self.persistent_strings.pop(nearest)
         elif action == "CLEAR" and self.persistent_strings:
             self.undo_stack.append(list(self.persistent_strings))
             self.redo_stack.clear()
@@ -505,11 +517,12 @@ class CameraCommands:
                 self.menu_hover = None
         elif self.menu_open:
             selected = self.menu_hover
+            selected_near = self.menu_anchor
             self.menu_open = False
             self.menu_anchor = None
             self.menu_hover = None
             if selected:
-                self.ui_actions.put(("menu", selected))
+                self.ui_actions.put(("menu", (selected, selected_near)))
 
         if self.menu_open and self.menu_anchor is not None:
             center = self.menu_anchor
