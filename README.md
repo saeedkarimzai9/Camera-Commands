@@ -16,6 +16,9 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 - **Multi-string instrument:** pinch thumb and index finger on both hands, stretch to any on-screen length, then release to save a curved string. Repeat to add as many strings as you want
 - **Independent string pitches:** each string keeps its own pitch based on the length you choose; longer strings sound lower and shorter strings sound higher
 - **Hover-to-play:** move an index fingertip over any saved string to play it; move away and return to trigger it again
+- **One-hand radial editor:** pinch with one hand while the other is relaxed to open a hand-following radial menu. Move the pinch toward an option and release to select it.
+- **String editing:** undo, redo, remove the string nearest the menu hand, or clear all saved strings. New strings are undoable.
+- **Sound controls:** open the radial Sound submenu to mute/unmute or adjust volume in small steps.
 - Local synthesized audio; no paid API or internet connection is used by the hand-music feature
 
 ## Requirements
@@ -40,6 +43,7 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 4. Pinch your thumb and index finger together on both hands. Stretch to the length you want, then release both pinches to save the string.
 5. Repeat the pinch-and-release gesture to add more strings. Each saved string stays in place until Music Mode is turned off.
 6. Longer strings have a deeper pitch; shorter strings have a higher pitch. Hover an index fingertip over any string to play it. Move away and hover again to play it again. Adjust Music volume in the app.
+7. To edit strings, pinch with just one hand while the other hand is relaxed. Move the pinched hand toward UNDO, REDO, REMOVE, CLEAR, or SOUND, then release. REMOVE deletes the string closest to where the menu opened. The Sound submenu has MUTE, VOL-, VOL+, and BACK.
 
 The first time you enable Music Mode, Windows may ask you to allow microphone/audio-device related access depending on your audio drivers. The app plays synthesized sound through the PC's normal audio output.
 
