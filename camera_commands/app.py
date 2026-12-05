@@ -1,4 +1,5 @@
 import math
+import queue
 import threading
 import time
 import tkinter as tk
@@ -120,8 +121,13 @@ class CameraCommands:
         self.last_pluck_time = 0.0
         self.previous_index_tips = {}
         self.synth = StringSynth()
+        self.preview_queue = queue.Queue(maxsize=1)
+        self.preview_window = None
+        self.preview_label = None
+        self.preview_photo = None
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.after(33, self._preview_tick)
 
     def _build_ui(self):
         style = ttk.Style()
@@ -184,6 +190,7 @@ class CameraCommands:
             ttk.Label(outer, text="Install pynput to enable global mouse controls.", foreground="#a55").pack(anchor="w")
 
         ttk.Separator(outer).pack(fill="x", pady=10)
+        ttk.Button(outer, text="Open camera preview", command=self._open_preview).pack(fill="x", pady=4)
         ttk.Button(outer, text="Start camera", command=self.start).pack(fill="x", pady=4)
         ttk.Button(outer, text="Stop camera", command=self.stop).pack(fill="x", pady=4)
         ttk.Label(outer, textvariable=self.status, wraplength=455).pack(anchor="w", pady=(10, 4))
@@ -194,6 +201,70 @@ class CameraCommands:
         self.root.bind("<KeyPress-F>", lambda _e: self.step_frame())
         self.root.bind("<space>", lambda _e: self.toggle_freeze())
         self.root.bind("<Escape>", lambda _e: self.close())
+
+
+    def _open_preview(self):
+        if self.preview_window is not None and self.preview_window.winfo_exists():
+            self.preview_window.deiconify()
+            self.preview_window.lift()
+            return
+        self.preview_window = tk.Toplevel(self.root)
+        self.preview_window.title("Camera Commands • Live Preview")
+        self.preview_window.geometry("820x620")
+        self.preview_window.minsize(480, 360)
+        self.preview_window.protocol("WM_DELETE_WINDOW", self._close_preview)
+        self.preview_label = ttk.Label(
+            self.preview_window,
+            text="Camera preview will appear here. Press Start camera.",
+            anchor="center",
+            justify="center",
+        )
+        self.preview_label.pack(fill="both", expand=True, padx=10, pady=10)
+
+    def _close_preview(self):
+        if self.preview_window is not None and self.preview_window.winfo_exists():
+            self.preview_window.destroy()
+        self.preview_window = None
+        self.preview_label = None
+        self.preview_photo = None
+
+    def _queue_preview_frame(self, frame):
+        # Keep only the newest frame so the UI never builds up a backlog.
+        try:
+            self.preview_queue.put_nowait(frame.copy())
+        except queue.Full:
+            try:
+                self.preview_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.preview_queue.put_nowait(frame.copy())
+            except queue.Full:
+                pass
+
+    def _preview_tick(self):
+        try:
+            frame = self.preview_queue.get_nowait()
+        except queue.Empty:
+            frame = None
+
+        if frame is not None and self.preview_window is not None and self.preview_window.winfo_exists():
+            try:
+                height, width = frame.shape[:2]
+                scale = min(780.0 / width, 540.0 / height, 1.0)
+                view_w = max(1, int(width * scale))
+                view_h = max(1, int(height * scale))
+                if scale < 1.0:
+                    frame = cv2.resize(frame, (view_w, view_h), interpolation=cv2.INTER_AREA)
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                ok, encoded = cv2.imencode(".ppm", rgb)
+                if ok:
+                    self.preview_photo = tk.PhotoImage(data=encoded.tobytes(), format="PPM")
+                    self.preview_label.configure(image=self.preview_photo, text="")
+            except tk.TclError:
+                pass
+        if self.root.winfo_exists():
+            self.root.after(33, self._preview_tick)
 
     def _set_music_volume(self, _value=None):
         with self.synth.lock:
@@ -262,6 +333,7 @@ class CameraCommands:
         self.frozen = False
         self.frozen_frame = None
         self.status.set(f"Running: camera {index} → {virtual_cam.device}")
+        self._open_preview()
         self.worker = threading.Thread(target=self._video_loop, daemon=True)
         self.worker.start()
 
@@ -388,7 +460,9 @@ class CameraCommands:
                     with self.lock:
                         frame = None if self.frozen_frame is None else self.frozen_frame.copy()
                     if frame is not None:
-                        self.virtual_cam.send(cv2.cvtColor(self._process(frame), cv2.COLOR_BGR2RGB))
+                        preview_frame = self._process(frame)
+                        self._queue_preview_frame(preview_frame)
+                        self.virtual_cam.send(cv2.cvtColor(preview_frame, cv2.COLOR_BGR2RGB))
                         self.virtual_cam.sleep_until_next_frame()
                     else:
                         time.sleep(0.01)
@@ -417,6 +491,7 @@ class CameraCommands:
                         self._handle_hands(frame, cached_hands_result)
 
                 processed = self._process(frame)
+                self._queue_preview_frame(processed)
                 self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
                 self.virtual_cam.sleep_until_next_frame()
         except Exception as exc:
@@ -495,6 +570,7 @@ class CameraCommands:
             self.mouse_listener = None
         self.stop()
         self.synth.stop()
+        self._close_preview()
         self.root.destroy()
 
 
