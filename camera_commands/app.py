@@ -362,7 +362,11 @@ class CameraCommands:
 
     def _video_loop(self):
         hand_detector = None
+        hand_frame_count = 0
+        cached_hands_result = None
         try:
+            # Keep OpenCV from starting a large worker pool on modest CPUs.
+            cv2.setNumThreads(1)
             while self.running:
                 # Allow hand tracking to be switched on or off while the camera is running.
                 if self.hand_tracking.get() and hand_detector is None and MEDIAPIPE_AVAILABLE:
@@ -370,12 +374,16 @@ class CameraCommands:
                         static_image_mode=False,
                         max_num_hands=2,
                         model_complexity=0,
-                        min_detection_confidence=0.65,
-                        min_tracking_confidence=0.55,
+                        min_detection_confidence=0.60,
+                        min_tracking_confidence=0.50,
                     )
+                    hand_frame_count = 0
+                    cached_hands_result = None
                 elif not self.hand_tracking.get() and hand_detector is not None:
                     hand_detector.close()
                     hand_detector = None
+                    cached_hands_result = None
+                    hand_frame_count = 0
                 if self.frozen:
                     with self.lock:
                         frame = None if self.frozen_frame is None else self.frozen_frame.copy()
@@ -394,9 +402,19 @@ class CameraCommands:
                     self.latest_frame = frame.copy()
 
                 if hand_detector is not None:
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    result = hand_detector.process(rgb)
-                    self._handle_hands(frame, result)
+                    # Run the neural detector on a smaller image only every third frame.
+                    # Landmarks are normalized, so they still map onto the full-size frame.
+                    hand_frame_count += 1
+                    if hand_frame_count % 3 == 1:
+                        h, w = frame.shape[:2]
+                        scale = min(1.0, 480.0 / float(w))
+                        detect_w = max(1, int(w * scale))
+                        detect_h = max(1, int(h * scale))
+                        detect_frame = cv2.resize(frame, (detect_w, detect_h), interpolation=cv2.INTER_AREA) if scale < 1.0 else frame
+                        rgb = cv2.cvtColor(detect_frame, cv2.COLOR_BGR2RGB)
+                        cached_hands_result = hand_detector.process(rgb)
+                    if cached_hands_result is not None:
+                        self._handle_hands(frame, cached_hands_result)
 
                 processed = self._process(frame)
                 self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
