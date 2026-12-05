@@ -10,6 +10,7 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 - Camera device selection
 - Optional global mouse controls: left click freezes; right click resumes
 - **Hand tracking:** MediaPipe detects up to two hands and draws all 21 landmarks on each hand
+- **Performance-friendly tracking:** detection uses a reduced-size image and runs once every three camera frames to reduce CPU load and help prevent camera freezes
 - **Clap gesture:** bring your hands together quickly to toggle Music Mode on or off
 - **Virtual string instrument:** pinch thumb and index finger on both hands to create a visible string between them
 - **Bass pitch control:** stretch your hands farther apart for a deeper bass note; bring them closer for a higher note
@@ -49,6 +50,7 @@ Start OBS Virtual Camera before pressing **Start camera** in Camera Commands. Th
 
 - **Virtual camera unavailable:** Start OBS Virtual Camera in OBS, then restart the camera in this app.
 - **No hand skeleton:** Enable hand tracking before or while the camera is running, make sure your hands are visible, and improve the lighting.
+- **Hand tracking slows or freezes video:** The detector now runs on a smaller image every third frame. If it still struggles, disable hand tracking or reduce your webcam resolution in Windows camera settings.
 - **Music Mode has no sound:** Check the Windows output device and app volume. Confirm that `sounddevice` installed successfully.
 - **MediaPipe installation fails:** Install a supported 64-bit Python version, then run `run_windows.bat` again.
 - **Black preview:** Check the selected camera index and close other apps that may be using the webcam.
