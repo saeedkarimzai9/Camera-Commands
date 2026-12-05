@@ -2,5 +2,5 @@ opencv-python>=4.9.0
 numpy>=1.26.0
 pyvirtualcam>=0.13.0
 pynput>=1.7.7
-mediapipe==0.10.33
+mediapipe==0.10.33  # Tasks API used by this project
 sounddevice>=0.5.1
