@@ -130,8 +130,10 @@ class CameraCommands:
         self.previous_palm_distance = None
         self.last_pluck_time = 0.0
         self.previous_index_tips = {}
-        self.persistent_string = None
-        self.string_hover_active = False
+        self.persistent_strings = []
+        self.active_string = None
+        self.was_two_pinching = False
+        self.string_hover_active = set()
         self.synth = StringSynth()
         self.preview_queue = queue.Queue(maxsize=1)
         self.ui_actions = queue.Queue()
@@ -187,8 +189,8 @@ class CameraCommands:
         volume.pack(fill="x")
         ttk.Label(
             outer,
-            text="Pinch with both hands to stretch and place a string, then release to leave it floating. "
-                 "Hover an index fingertip over the string to play it. Clap to toggle Music Mode.",
+            text="Pinch both hands, stretch, then release to save a curved string. Repeat to add more strings. "
+                 "Hover an index fingertip over any string to play it. Clap to toggle Music Mode.",
             foreground="#666", wraplength=455, justify="left"
         ).pack(anchor="w", pady=(5, 2))
 
@@ -327,8 +329,10 @@ class CameraCommands:
     def _set_music_mode(self, enabled):
         self.music_mode = bool(enabled)
         self.previous_index_tips.clear()
-        self.persistent_string = None
-        self.string_hover_active = False
+        self.persistent_strings.clear()
+        self.active_string = None
+        self.was_two_pinching = False
+        self.string_hover_active.clear()
         if self.music_mode:
             try:
                 self.synth.start()
@@ -428,69 +432,107 @@ class CameraCommands:
             return
 
         pinch_points = []
-        pinching_hands = []
-        for hand_id, points in enumerate(hand_points[:2]):
+        for points in hand_points[:2]:
             thumb_tip = np.array(points[4], dtype=np.float32)
             index_tip = np.array(points[8], dtype=np.float32)
             pinch_distance = float(np.linalg.norm(thumb_tip - index_tip) / max(width, height))
             if pinch_distance < 0.065:
                 pinch_points.append((thumb_tip + index_tip) / 2.0)
-                pinching_hands.append(hand_id)
 
         now = time.monotonic()
-        if len(pinch_points) == 2:
-            start = tuple(np.round(pinch_points[0]).astype(int))
-            end = tuple(np.round(pinch_points[1]).astype(int))
-            distance = float(np.linalg.norm(np.array(start) - np.array(end)) / max(width, height))
-            normalized = min(1.0, max(0.0, (distance - 0.08) / 0.72))
-            frequency = 900.0 * ((75.0 / 900.0) ** normalized)
-            self.synth.set_frequency(frequency)
+        two_pinching = len(pinch_points) == 2
 
-            # Save the latest stretched position. Releasing both pinches leaves
-            # this string anchored in the camera image until Music Mode ends.
-            self.persistent_string = (start, end, frequency)
-            cv2.line(frame, start, end, (255, 80, 220), 4, cv2.LINE_AA)
-            cv2.circle(frame, start, 9, (255, 80, 220), -1, cv2.LINE_AA)
-            cv2.circle(frame, end, 9, (255, 80, 220), -1, cv2.LINE_AA)
-            midpoint = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
-            cv2.putText(frame, f"STRING  {frequency:.0f} Hz", (midpoint[0] + 10, midpoint[1] - 12),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
-            self.string_hover_active = False
-        elif self.persistent_string is not None:
-            start, end, frequency = self.persistent_string
-            cv2.line(frame, start, end, (255, 80, 220), 4, cv2.LINE_AA)
-            cv2.circle(frame, start, 8, (255, 80, 220), -1, cv2.LINE_AA)
-            cv2.circle(frame, end, 8, (255, 80, 220), -1, cv2.LINE_AA)
-            midpoint = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
-            cv2.putText(frame, f"STRING  {frequency:.0f} Hz  •  HOVER TO PLAY",
-                        (midpoint[0] + 10, midpoint[1] - 12),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
+        # While both hands are pinched, move the temporary string freely.
+        # Releasing both hands saves it, so another pinch creates another string.
+        if two_pinching:
+            start_pt = tuple(np.round(pinch_points[0]).astype(int))
+            end_pt = tuple(np.round(pinch_points[1]).astype(int))
+            length_px = float(np.linalg.norm(np.array(end_pt, dtype=np.float32) -
+                                             np.array(start_pt, dtype=np.float32)))
+            if length_px >= 12:
+                normalized = min(1.0, max(0.0, length_px / max(1.0, math.hypot(width, height))))
+                frequency = 1100.0 * ((65.0 / 1100.0) ** normalized)
+                self.active_string = (start_pt, end_pt, frequency)
+        elif self.was_two_pinching and self.active_string is not None:
+            self.persistent_strings.append(self.active_string)
+            self.active_string = None
+            self.string_hover_active.clear()
+        self.was_two_pinching = two_pinching
 
-            # A fingertip entering the string's touch zone plucks it once.
-            # Moving away and hovering over it again plays another note.
-            line_vector = np.array(end, dtype=np.float32) - np.array(start, dtype=np.float32)
-            line_length_sq = float(np.dot(line_vector, line_vector))
+        palette = [
+            (255, 105, 210), (80, 220, 255), (130, 255, 120),
+            (255, 190, 70), (190, 130, 255), (80, 170, 255),
+            (255, 130, 120), (180, 240, 100),
+        ]
+
+        def draw_string(string_data, string_index, active=False):
+            p1, p2, frequency = string_data
+            a = np.array(p1, dtype=np.float32)
+            b = np.array(p2, dtype=np.float32)
+            vector = b - a
+            length = float(np.linalg.norm(vector))
+            if length < 1:
+                return
+            perpendicular = np.array([-vector[1], vector[0]], dtype=np.float32) / length
+            sag = min(22.0, max(5.0, length * 0.035))
+            curve_points = []
+            for step in range(25):
+                t = step / 24.0
+                point = a * (1.0 - t) + b * t + perpendicular * (math.sin(math.pi * t) * sag)
+                curve_points.append(np.round(point).astype(np.int32))
+            curve = np.array(curve_points, dtype=np.int32).reshape((-1, 1, 2))
+            color = palette[string_index % len(palette)]
+            cv2.polylines(frame, [curve], False, (35, 35, 35), 7 if active else 6, cv2.LINE_AA)
+            cv2.polylines(frame, [curve], False, color, 3 if active else 2, cv2.LINE_AA)
+            cv2.circle(frame, p1, 7, (235, 235, 235), -1, cv2.LINE_AA)
+            cv2.circle(frame, p2, 7, (235, 235, 235), -1, cv2.LINE_AA)
+            mid = tuple(np.round(curve_points[len(curve_points) // 2]).astype(int))
+            label = f"{frequency:.0f} Hz" if not active else f"NEW STRING  {frequency:.0f} Hz"
+            cv2.putText(frame, label, (mid[0] + 10, mid[1] - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 2, cv2.LINE_AA)
+            return curve_points
+
+        # Draw all saved strings and test fingertip distance against each curved line.
+        finger_tips = [np.array(points[8], dtype=np.float32) for points in hand_points[:2]]
+        hovered_now = set()
+        for string_index, string_data in enumerate(self.persistent_strings):
+            curve_points = draw_string(string_data, string_index)
+            if not curve_points:
+                continue
             hovering = False
-            for points in hand_points[:2]:
-                tip = np.array(points[8], dtype=np.float32)
-                if line_length_sq > 1.0:
-                    projection = float(np.dot(tip - start, line_vector) / line_length_sq)
-                    projection = min(1.0, max(0.0, projection))
-                    closest = np.array(start, dtype=np.float32) + projection * line_vector
-                    distance_to_string = float(np.linalg.norm(tip - closest) / max(width, height))
-                    if distance_to_string < 0.035:
+            for tip in finger_tips:
+                for curve_point in curve_points:
+                    if float(np.linalg.norm(tip - curve_point) / max(width, height)) < 0.028:
                         hovering = True
                         break
-            if hovering and not self.string_hover_active and now - self.last_pluck_time > 0.18:
-                self.synth.set_frequency(frequency)
-                self.synth.pluck()
-                self.last_pluck_time = now
-                cv2.putText(frame, "STRING PLAYED!", (midpoint[0] + 10, midpoint[1] + 24),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.65, (100, 255, 130), 2, cv2.LINE_AA)
-            self.string_hover_active = hovering
+                if hovering:
+                    break
+            if hovering:
+                hovered_now.add(string_index)
+                if string_index not in self.string_hover_active and now - self.last_pluck_time > 0.10:
+                    self.synth.set_frequency(string_data[2])
+                    self.synth.pluck()
+                    self.last_pluck_time = now
+                    p1, p2, _ = string_data
+                    mid = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
+                    cv2.putText(frame, "PLUCK!", (mid[0] + 8, mid[1] + 24),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (100, 255, 130), 2, cv2.LINE_AA)
+        self.string_hover_active = hovered_now
 
-        # Keep the original quick-flick pluck gesture while the string is being stretched.
-        if len(pinch_points) == 2:
+        if self.active_string is not None:
+            draw_string(self.active_string, len(self.persistent_strings), active=True)
+
+        if not self.persistent_strings and self.active_string is None:
+            cv2.putText(frame, "PINCH BOTH HANDS, STRETCH, THEN RELEASE TO ADD A STRING",
+                        (18, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                        (255, 255, 255), 2, cv2.LINE_AA)
+        elif self.active_string is not None:
+            cv2.putText(frame, "RELEASE TO SAVE • PINCH AGAIN TO ADD ANOTHER",
+                        (18, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                        (255, 255, 255), 2, cv2.LINE_AA)
+
+        # Keep the original quick-flick pluck gesture while creating a new string.
+        if two_pinching:
             for hand_id, points in enumerate(hand_points[:2]):
                 tip = np.array(points[8], dtype=np.float32)
                 previous = self.previous_index_tips.get(hand_id)
@@ -499,14 +541,9 @@ class CameraCommands:
                     if speed > 0.045 and now - self.last_pluck_time > 0.16:
                         self.synth.pluck()
                         self.last_pluck_time = now
-                        cv2.putText(frame, "PLUCK!", (midpoint[0] + 10, midpoint[1] + 24),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (100, 255, 130), 2, cv2.LINE_AA)
                 self.previous_index_tips[hand_id] = tip
         else:
             self.previous_index_tips.clear()
-            if self.persistent_string is None:
-                cv2.putText(frame, "PINCH BOTH HANDS TO CREATE STRING", (18, 35),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
 
         cv2.putText(frame, "MUSIC MODE", (18, height - 20),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 80, 220), 2, cv2.LINE_AA)
