@@ -1,6 +1,9 @@
+import math
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox
+
 import cv2
 import numpy as np
 import pyvirtualcam
@@ -11,13 +14,89 @@ try:
 except Exception:
     PYNPUT_AVAILABLE = False
 
+try:
+    import mediapipe as mp
+    MEDIAPIPE_AVAILABLE = True
+except Exception:
+    mp = None
+    MEDIAPIPE_AVAILABLE = False
+
+try:
+    import sounddevice as sd
+    SOUNDDEVICE_AVAILABLE = True
+except Exception:
+    sd = None
+    SOUNDDEVICE_AVAILABLE = False
+
+
+class StringSynth:
+    """Small local plucked-string synthesizer. No sound files or online service needed."""
+
+    def __init__(self, sample_rate=44100):
+        self.sample_rate = sample_rate
+        self.frequency = 220.0
+        self.volume = 0.35
+        self.phase = 0.0
+        self.samples_since_pluck = sample_rate * 10
+        self.lock = threading.Lock()
+        self.stream = None
+
+    def start(self):
+        if not SOUNDDEVICE_AVAILABLE:
+            raise RuntimeError("sounddevice is not installed")
+        if self.stream is not None:
+            return
+        self.stream = sd.OutputStream(
+            samplerate=self.sample_rate,
+            channels=1,
+            dtype="float32",
+            callback=self._audio_callback,
+            blocksize=512,
+        )
+        self.stream.start()
+
+    def set_frequency(self, frequency):
+        with self.lock:
+            self.frequency = float(max(45.0, min(1400.0, frequency)))
+
+    def pluck(self):
+        with self.lock:
+            self.samples_since_pluck = 0
+
+    def _audio_callback(self, outdata, frames, time_info, status):
+        with self.lock:
+            frequency = self.frequency
+            volume = self.volume
+            phase = self.phase
+            start_sample = self.samples_since_pluck
+            self.samples_since_pluck += frames
+
+        positions = np.arange(frames, dtype=np.float64)
+        phases = phase + (2.0 * math.pi * frequency / self.sample_rate) * positions
+        elapsed = start_sample + positions
+        envelope = np.exp(-elapsed / (self.sample_rate * 0.95))
+        signal = (np.sin(phases) + 0.28 * np.sin(2 * phases) + 0.10 * np.sin(3 * phases))
+        signal = signal * envelope * volume * 0.42
+        outdata[:, 0] = signal.astype(np.float32)
+
+        with self.lock:
+            self.phase = float((phase + (2.0 * math.pi * frequency / self.sample_rate) * frames) % (2.0 * math.pi))
+
+    def stop(self):
+        if self.stream is not None:
+            try:
+                self.stream.stop()
+                self.stream.close()
+            finally:
+                self.stream = None
+
 
 class CameraCommands:
     def __init__(self, root):
         self.root = root
         self.root.title("Camera Commands")
-        self.root.geometry("440x570")
-        self.root.minsize(400, 520)
+        self.root.geometry("510x790")
+        self.root.minsize(460, 690)
         self.cap = None
         self.virtual_cam = None
         self.running = False
@@ -32,7 +111,15 @@ class CameraCommands:
         self.invert = tk.BooleanVar(value=False)
         self.pixel_size = tk.IntVar(value=12)
         self.global_mouse = tk.BooleanVar(value=False)
+        self.hand_tracking = tk.BooleanVar(value=False)
+        self.music_volume = tk.DoubleVar(value=0.35)
         self.status = tk.StringVar(value="Not running")
+        self.music_mode = False
+        self.last_clap_time = 0.0
+        self.previous_palm_distance = None
+        self.last_pluck_time = 0.0
+        self.previous_index_tips = {}
+        self.synth = StringSynth()
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -45,39 +132,104 @@ class CameraCommands:
         outer = ttk.Frame(self.root, padding=18)
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text="CAMERA COMMANDS", font=("Segoe UI", 19, "bold")).pack(anchor="w")
-        ttk.Label(outer, text="Live effects • Freeze • Frame stepping", foreground="#666").pack(anchor="w", pady=(0, 16))
+        ttk.Label(outer, text="Live effects • Freeze • Hand tracking • Music mode",
+                  foreground="#666").pack(anchor="w", pady=(0, 14))
+
         camera_row = ttk.Frame(outer)
         camera_row.pack(fill="x", pady=4)
         ttk.Label(camera_row, text="Camera device index").pack(side="left")
         ttk.Spinbox(camera_row, from_=0, to=20, width=6, textvariable=self.camera_index).pack(side="right")
-        ttk.Separator(outer).pack(fill="x", pady=12)
+
+        ttk.Separator(outer).pack(fill="x", pady=10)
         ttk.Label(outer, text="VIDEO EFFECTS", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         ttk.Checkbutton(outer, text="Pixelate", variable=self.pixelate).pack(anchor="w", pady=3)
         ttk.Label(outer, text="Pixel block size").pack(anchor="w")
         ttk.Scale(outer, from_=2, to=40, variable=self.pixel_size, orient="horizontal").pack(fill="x")
         ttk.Checkbutton(outer, text="Invert colors", variable=self.invert).pack(anchor="w", pady=3)
-        ttk.Separator(outer).pack(fill="x", pady=12)
+
+        ttk.Separator(outer).pack(fill="x", pady=10)
         ttk.Label(outer, text="FRAME CONTROL", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         buttons = ttk.Frame(outer)
         buttons.pack(fill="x", pady=7)
         ttk.Button(buttons, text="Freeze", command=self.freeze).pack(side="left", expand=True, fill="x", padx=(0, 4))
         ttk.Button(buttons, text="Unfreeze", command=self.unfreeze).pack(side="left", expand=True, fill="x", padx=4)
         ttk.Button(buttons, text="Step 1 frame", command=self.step_frame).pack(side="left", expand=True, fill="x", padx=(4, 0))
-        ttk.Separator(outer).pack(fill="x", pady=12)
+
+        ttk.Separator(outer).pack(fill="x", pady=10)
+        ttk.Label(outer, text="HAND TRACKING + MUSIC", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        ttk.Checkbutton(outer, text="Track hands (21 landmarks per hand)",
+                        variable=self.hand_tracking, command=self.toggle_hand_tracking).pack(anchor="w", pady=3)
+        self.music_label = ttk.Label(outer, text="Music mode: OFF • Clap to toggle it")
+        self.music_label.pack(anchor="w", pady=(2, 4))
+        ttk.Label(outer, text="Music volume").pack(anchor="w")
+        volume = ttk.Scale(outer, from_=0.0, to=1.0, variable=self.music_volume,
+                           orient="horizontal", command=self._set_music_volume)
+        volume.pack(fill="x")
+        ttk.Label(
+            outer,
+            text="Pinch thumb + index on BOTH hands to stretch a string. Longer = deeper bass. "
+                 "Flick an index finger across the camera view to pluck it. Clap to enter/exit music mode.",
+            foreground="#666", wraplength=455, justify="left"
+        ).pack(anchor="w", pady=(5, 2))
+
+        if not MEDIAPIPE_AVAILABLE:
+            ttk.Label(outer, text="Install mediapipe to use hand tracking.", foreground="#a55").pack(anchor="w")
+        if not SOUNDDEVICE_AVAILABLE:
+            ttk.Label(outer, text="Install sounddevice to hear the virtual string.", foreground="#a55").pack(anchor="w")
+
+        ttk.Separator(outer).pack(fill="x", pady=10)
         ttk.Checkbutton(outer, text="Enable global mouse controls (Left = freeze, Right = unfreeze)",
                         variable=self.global_mouse, command=self.toggle_mouse).pack(anchor="w", pady=3)
         if not PYNPUT_AVAILABLE:
             ttk.Label(outer, text="Install pynput to enable global mouse controls.", foreground="#a55").pack(anchor="w")
-        ttk.Separator(outer).pack(fill="x", pady=12)
+
+        ttk.Separator(outer).pack(fill="x", pady=10)
         ttk.Button(outer, text="Start camera", command=self.start).pack(fill="x", pady=4)
         ttk.Button(outer, text="Stop camera", command=self.stop).pack(fill="x", pady=4)
-        ttk.Label(outer, textvariable=self.status, wraplength=390).pack(anchor="w", pady=(12, 4))
+        ttk.Label(outer, textvariable=self.status, wraplength=455).pack(anchor="w", pady=(10, 4))
         ttk.Label(outer, text="Shortcuts: F = one frame • Space = toggle freeze • Esc = quit",
-                  foreground="#666", wraplength=390).pack(anchor="w", pady=4)
+                  foreground="#666", wraplength=455).pack(anchor="w", pady=3)
+
         self.root.bind("<KeyPress-f>", lambda _e: self.step_frame())
         self.root.bind("<KeyPress-F>", lambda _e: self.step_frame())
         self.root.bind("<space>", lambda _e: self.toggle_freeze())
         self.root.bind("<Escape>", lambda _e: self.close())
+
+    def _set_music_volume(self, _value=None):
+        with self.synth.lock:
+            self.synth.volume = float(self.music_volume.get())
+
+    def toggle_hand_tracking(self):
+        if self.hand_tracking.get() and not MEDIAPIPE_AVAILABLE:
+            self.hand_tracking.set(False)
+            messagebox.showerror(
+                "Hand tracking unavailable",
+                "MediaPipe is not installed. Run the updated run_windows.bat to install it."
+            )
+            return
+        if self.hand_tracking.get():
+            self.status.set("Hand tracking enabled. Start the camera, then clap to enter Music Mode.")
+        else:
+            self._set_music_mode(False)
+            self.status.set("Hand tracking disabled.")
+
+    def _set_music_mode(self, enabled):
+        self.music_mode = bool(enabled)
+        self.previous_index_tips.clear()
+        if self.music_mode:
+            try:
+                self.synth.start()
+                self._set_music_volume()
+                self.music_label.configure(text="Music mode: ON • Pinch both hands to make a string")
+                self.status.set("MUSIC MODE ON — pinch thumb and index finger on both hands.")
+            except Exception as exc:
+                self.music_mode = False
+                self.music_label.configure(text="Music mode: OFF • Audio device unavailable")
+                self.status.set(f"Could not start audio: {exc}")
+        else:
+            self.synth.stop()
+            self.music_label.configure(text="Music mode: OFF • Clap to toggle it")
+            self.status.set("Music mode off.")
 
     def start(self):
         if self.running:
@@ -98,9 +250,11 @@ class CameraCommands:
             virtual_cam = pyvirtualcam.Camera(width=width, height=height, fps=30, print_fps=False)
         except Exception as exc:
             cap.release()
-            messagebox.showerror("Virtual camera unavailable",
-                                 "Could not connect to a virtual camera.\n\nStart OBS Virtual Camera, then try again.\n\n"
-                                 f"Details: {exc}")
+            messagebox.showerror(
+                "Virtual camera unavailable",
+                "Could not connect to a virtual camera.\n\nStart OBS Virtual Camera, then try again.\n\n"
+                f"Details: {exc}"
+            )
             return
         self.cap = cap
         self.virtual_cam = virtual_cam
@@ -124,26 +278,130 @@ class CameraCommands:
             output = cv2.bitwise_not(output)
         return output
 
+    @staticmethod
+    def _point(landmark, width, height):
+        return (int(landmark.x * width), int(landmark.y * height))
+
+    def _draw_hand_skeleton(self, frame, hand_landmarks):
+        height, width = frame.shape[:2]
+        connections = mp.solutions.hands.HAND_CONNECTIONS
+        points = [self._point(point, width, height) for point in hand_landmarks.landmark]
+        for start, end in connections:
+            cv2.line(frame, points[start], points[end], (80, 220, 255), 2, cv2.LINE_AA)
+        for point in points:
+            cv2.circle(frame, point, 4, (255, 170, 40), -1, cv2.LINE_AA)
+        return points
+
+    def _handle_hands(self, frame, hands_result):
+        height, width = frame.shape[:2]
+        hands = hands_result.multi_hand_landmarks or []
+        hand_points = [self._draw_hand_skeleton(frame, hand) for hand in hands]
+
+        # A clap is detected when two palm centers rapidly move together.
+        if len(hand_points) >= 2:
+            palm_a = np.mean([hand_points[0][0], hand_points[0][9]], axis=0)
+            palm_b = np.mean([hand_points[1][0], hand_points[1][9]], axis=0)
+            palm_distance = float(np.linalg.norm(palm_a - palm_b) / max(width, height))
+            now = time.monotonic()
+            closing = (self.previous_palm_distance is not None
+                       and palm_distance < self.previous_palm_distance - 0.025)
+            if palm_distance < 0.16 and closing and now - self.last_clap_time > 1.4:
+                self.last_clap_time = now
+                self.root.after(0, self._set_music_mode, not self.music_mode)
+            self.previous_palm_distance = palm_distance
+        else:
+            self.previous_palm_distance = None
+
+        if not self.music_mode:
+            return
+
+        pinch_points = []
+        for points in hand_points[:2]:
+            thumb_tip = np.array(points[4], dtype=np.float32)
+            index_tip = np.array(points[8], dtype=np.float32)
+            pinch_distance = float(np.linalg.norm(thumb_tip - index_tip) / max(width, height))
+            if pinch_distance < 0.065:
+                pinch_points.append(((thumb_tip + index_tip) / 2.0))
+
+        if len(pinch_points) == 2:
+            start = tuple(np.round(pinch_points[0]).astype(int))
+            end = tuple(np.round(pinch_points[1]).astype(int))
+            distance = float(np.linalg.norm(np.array(start) - np.array(end)) / max(width, height))
+            # Map hand separation to pitch: stretching farther lowers the bass.
+            normalized = min(1.0, max(0.0, (distance - 0.08) / 0.72))
+            frequency = 900.0 * ((75.0 / 900.0) ** normalized)
+            self.synth.set_frequency(frequency)
+
+            midpoint = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
+            cv2.line(frame, start, end, (255, 80, 220), 4, cv2.LINE_AA)
+            cv2.circle(frame, start, 9, (255, 80, 220), -1, cv2.LINE_AA)
+            cv2.circle(frame, end, 9, (255, 80, 220), -1, cv2.LINE_AA)
+            cv2.putText(frame, f"STRING  {frequency:.0f} Hz", (midpoint[0] + 10, midpoint[1] - 12),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+
+            # A quick index-finger flick plucks the string.
+            now = time.monotonic()
+            for hand_id, points in enumerate(hand_points[:2]):
+                tip = np.array(points[8], dtype=np.float32)
+                previous = self.previous_index_tips.get(hand_id)
+                if previous is not None:
+                    speed = float(np.linalg.norm(tip - previous) / max(width, height))
+                    if speed > 0.045 and now - self.last_pluck_time > 0.16:
+                        self.synth.pluck()
+                        self.last_pluck_time = now
+                        cv2.putText(frame, "PLUCK!", (midpoint[0] + 10, midpoint[1] + 24),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (100, 255, 130), 2, cv2.LINE_AA)
+                self.previous_index_tips[hand_id] = tip
+        else:
+            self.previous_index_tips.clear()
+            cv2.putText(frame, "PINCH BOTH HANDS TO CREATE STRING", (18, 35),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+
+        cv2.putText(frame, "MUSIC MODE", (18, height - 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 80, 220), 2, cv2.LINE_AA)
+
     def _video_loop(self):
-        while self.running:
-            if self.frozen:
+        hand_detector = None
+        try:
+            if self.hand_tracking.get() and MEDIAPIPE_AVAILABLE:
+                hand_detector = mp.solutions.hands.Hands(
+                    static_image_mode=False,
+                    max_num_hands=2,
+                    model_complexity=0,
+                    min_detection_confidence=0.65,
+                    min_tracking_confidence=0.55,
+                )
+            while self.running:
+                if self.frozen:
+                    with self.lock:
+                        frame = None if self.frozen_frame is None else self.frozen_frame.copy()
+                    if frame is not None:
+                        self.virtual_cam.send(cv2.cvtColor(self._process(frame), cv2.COLOR_BGR2RGB))
+                        self.virtual_cam.sleep_until_next_frame()
+                    else:
+                        time.sleep(0.01)
+                    continue
+
+                ok, frame = self.cap.read()
+                if not ok:
+                    time.sleep(0.01)
+                    continue
                 with self.lock:
-                    frame = None if self.frozen_frame is None else self.frozen_frame.copy()
-                if frame is not None:
-                    self.virtual_cam.send(cv2.cvtColor(self._process(frame), cv2.COLOR_BGR2RGB))
-                    self.virtual_cam.sleep_until_next_frame()
-                else:
-                    threading.Event().wait(0.01)
-                continue
-            ok, frame = self.cap.read()
-            if not ok:
-                threading.Event().wait(0.01)
-                continue
-            with self.lock:
-                self.latest_frame = frame.copy()
-            processed = self._process(frame)
-            self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
-            self.virtual_cam.sleep_until_next_frame()
+                    self.latest_frame = frame.copy()
+
+                if hand_detector is not None:
+                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    result = hand_detector.process(rgb)
+                    self._handle_hands(frame, result)
+
+                processed = self._process(frame)
+                self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
+                self.virtual_cam.sleep_until_next_frame()
+        except Exception as exc:
+            self.root.after(0, self.status.set, f"Camera/hand tracking error: {exc}")
+        finally:
+            if hand_detector is not None:
+                hand_detector.close()
 
     def freeze(self):
         with self.lock:
@@ -197,7 +455,7 @@ class CameraCommands:
     def stop(self):
         self.running = False
         if self.worker and self.worker.is_alive():
-            self.worker.join(timeout=1.0)
+            self.worker.join(timeout=1.5)
         if self.cap is not None:
             self.cap.release()
             self.cap = None
@@ -212,6 +470,7 @@ class CameraCommands:
             self.mouse_listener.stop()
             self.mouse_listener = None
         self.stop()
+        self.synth.stop()
         self.root.destroy()
 
 
