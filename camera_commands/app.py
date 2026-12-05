@@ -363,15 +363,19 @@ class CameraCommands:
     def _video_loop(self):
         hand_detector = None
         try:
-            if self.hand_tracking.get() and MEDIAPIPE_AVAILABLE:
-                hand_detector = mp.solutions.hands.Hands(
-                    static_image_mode=False,
-                    max_num_hands=2,
-                    model_complexity=0,
-                    min_detection_confidence=0.65,
-                    min_tracking_confidence=0.55,
-                )
             while self.running:
+                # Allow hand tracking to be switched on or off while the camera is running.
+                if self.hand_tracking.get() and hand_detector is None and MEDIAPIPE_AVAILABLE:
+                    hand_detector = mp.solutions.hands.Hands(
+                        static_image_mode=False,
+                        max_num_hands=2,
+                        model_complexity=0,
+                        min_detection_confidence=0.65,
+                        min_tracking_confidence=0.55,
+                    )
+                elif not self.hand_tracking.get() and hand_detector is not None:
+                    hand_detector.close()
+                    hand_detector = None
                 if self.frozen:
                     with self.lock:
                         frame = None if self.frozen_frame is None else self.frozen_frame.copy()
