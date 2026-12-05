@@ -134,6 +134,13 @@ class CameraCommands:
         self.active_string = None
         self.was_two_pinching = False
         self.string_hover_active = set()
+        self.menu_anchor = None
+        self.menu_open = False
+        self.menu_hover = None
+        self.undo_stack = []
+        self.redo_stack = []
+        self.sound_menu = False
+        self.audio_muted = False
         self.synth = StringSynth()
         self.preview_queue = queue.Queue(maxsize=1)
         self.ui_actions = queue.Queue()
@@ -189,8 +196,8 @@ class CameraCommands:
         volume.pack(fill="x")
         ttk.Label(
             outer,
-            text="Pinch both hands, stretch, then release to save a curved string. Repeat to add more strings. "
-                 "Hover an index fingertip over any string to play it. Clap to toggle Music Mode.",
+            text="Pinch both hands to create strings. Pinch one hand for the radial menu: undo, redo, remove, clear, and sound. "
+                 "Hover a fingertip over a string to play it. Clap toggles Music Mode.",
             foreground="#666", wraplength=455, justify="left"
         ).pack(anchor="w", pady=(5, 2))
 
@@ -272,6 +279,8 @@ class CameraCommands:
                 self.freeze()
             elif action == "unfreeze":
                 self.unfreeze()
+            elif action == "menu":
+                self._apply_menu_action(value)
 
         if self.worker_error:
             error = self.worker_error
@@ -333,6 +342,12 @@ class CameraCommands:
         self.active_string = None
         self.was_two_pinching = False
         self.string_hover_active.clear()
+        self.menu_anchor = None
+        self.menu_open = False
+        self.menu_hover = None
+        self.sound_menu = False
+        self.undo_stack.clear()
+        self.redo_stack.clear()
         if self.music_mode:
             try:
                 self.synth.start()
@@ -409,6 +424,35 @@ class CameraCommands:
             cv2.circle(frame, point, 4, (255, 170, 40), -1, cv2.LINE_AA)
         return points
 
+    def _apply_menu_action(self, action):
+        if action == "UNDO" and self.undo_stack:
+            self.redo_stack.append(list(self.persistent_strings))
+            self.persistent_strings = self.undo_stack.pop()
+        elif action == "REDO" and self.redo_stack:
+            self.undo_stack.append(list(self.persistent_strings))
+            self.persistent_strings = self.redo_stack.pop()
+        elif action == "REMOVE" and self.persistent_strings:
+            self.undo_stack.append(list(self.persistent_strings))
+            self.redo_stack.clear()
+            self.persistent_strings.pop()
+        elif action == "CLEAR" and self.persistent_strings:
+            self.undo_stack.append(list(self.persistent_strings))
+            self.redo_stack.clear()
+            self.persistent_strings.clear()
+        elif action == "SOUND":
+            self.sound_menu = True
+        elif action == "BACK":
+            self.sound_menu = False
+        elif action == "MUTE":
+            with self.synth.lock:
+                self.synth.volume = 0.0 if self.synth.volume > 0 else float(self.music_volume.get())
+                self.audio_muted = self.synth.volume == 0.0
+        elif action in ("VOL-", "VOL+"):
+            with self.synth.lock:
+                delta = -0.05 if action == "VOL-" else 0.05
+                self.synth.volume = max(0.0, min(1.0, self.synth.volume + delta))
+                self.audio_muted = self.synth.volume == 0.0
+
     def _handle_hands(self, frame, hand_landmarks_list):
         height, width = frame.shape[:2]
         hand_points = [self._draw_hand_skeleton(frame, hand) for hand in (hand_landmarks_list or [])]
@@ -431,19 +475,64 @@ class CameraCommands:
         if not self.music_mode:
             return
 
-        pinch_points = []
+        hand_pinches = []
         for points in hand_points[:2]:
             thumb_tip = np.array(points[4], dtype=np.float32)
             index_tip = np.array(points[8], dtype=np.float32)
             pinch_distance = float(np.linalg.norm(thumb_tip - index_tip) / max(width, height))
-            if pinch_distance < 0.065:
-                pinch_points.append((thumb_tip + index_tip) / 2.0)
+            hand_pinches.append((pinch_distance < 0.065, (thumb_tip + index_tip) / 2.0))
 
         now = time.monotonic()
+        menu_gesture = len(hand_pinches) == 1 and hand_pinches[0][0]
+        if len(hand_pinches) == 2:
+            menu_gesture = hand_pinches[0][0] != hand_pinches[1][0]
+        menu_hand = next((point for pinched, point in hand_pinches if pinched), None)
+
+        if menu_gesture and menu_hand is not None:
+            moving = menu_hand
+            if not self.menu_open:
+                self.menu_open = True
+                self.menu_anchor = tuple(np.round(moving).astype(int))
+                self.menu_hover = None
+            dx = float(moving[0] - self.menu_anchor[0])
+            dy = float(moving[1] - self.menu_anchor[1])
+            if math.hypot(dx, dy) > 32:
+                angle = math.atan2(dy, dx)
+                options = ["MUTE", "VOL-", "VOL+", "BACK"] if self.sound_menu else ["UNDO", "REDO", "REMOVE", "CLEAR", "SOUND"]
+                sector = int(round((angle + math.pi) / (2 * math.pi / len(options)))) % len(options)
+                self.menu_hover = options[sector]
+            else:
+                self.menu_hover = None
+        elif self.menu_open:
+            selected = self.menu_hover
+            self.menu_open = False
+            self.menu_anchor = None
+            self.menu_hover = None
+            if selected:
+                self.ui_actions.put(("menu", selected))
+
+        if self.menu_open and self.menu_anchor is not None:
+            center = self.menu_anchor
+            options = ["MUTE", "VOL-", "VOL+", "BACK"] if self.sound_menu else ["UNDO", "REDO", "REMOVE", "CLEAR", "SOUND"]
+            cv2.circle(frame, center, 92, (28, 28, 35), -1, cv2.LINE_AA)
+            cv2.circle(frame, center, 92, (235, 235, 245), 2, cv2.LINE_AA)
+            for index, label in enumerate(options):
+                angle = -math.pi + index * (2 * math.pi / len(options))
+                point = (int(center[0] + 68 * math.cos(angle)), int(center[1] + 68 * math.sin(angle)))
+                color = (70, 220, 130) if self.menu_hover == label else (220, 220, 230)
+                cv2.circle(frame, point, 25, color, -1, cv2.LINE_AA)
+                size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.36, 1)[0]
+                cv2.putText(frame, label, (point[0] - size[0] // 2, point[1] + 4),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.36, (20, 20, 25), 1, cv2.LINE_AA)
+            cv2.putText(frame, "MOVE PINCH TO OPTION • RELEASE TO SELECT",
+                        (max(8, center[0] - 145), min(height - 12, center[1] + 125)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1, cv2.LINE_AA)
+            return
+
+        pinch_points = [point for pinched, point in hand_pinches if pinched]
         two_pinching = len(pinch_points) == 2
 
-        # While both hands are pinched, move the temporary string freely.
-        # Releasing both hands saves it, so another pinch creates another string.
+        # Releasing both pinches saves the new string and records an undo point.
         if two_pinching:
             start_pt = tuple(np.round(pinch_points[0]).astype(int))
             end_pt = tuple(np.round(pinch_points[1]).astype(int))
@@ -454,6 +543,10 @@ class CameraCommands:
                 frequency = 1100.0 * ((65.0 / 1100.0) ** normalized)
                 self.active_string = (start_pt, end_pt, frequency)
         elif self.was_two_pinching and self.active_string is not None:
+            self.undo_stack.append(list(self.persistent_strings))
+            if len(self.undo_stack) > 80:
+                self.undo_stack.pop(0)
+            self.redo_stack.clear()
             self.persistent_strings.append(self.active_string)
             self.active_string = None
             self.string_hover_active.clear()
