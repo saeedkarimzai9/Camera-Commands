@@ -35,11 +35,11 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 ## Use hand tracking and Music Mode
 
 1. Turn on **Track hands (21 landmarks per hand)**.
-3. Start the camera. Your hand skeletons should appear in the preview and virtual-camera feed.
-4. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
-5. Pinch your thumb and index finger together on each hand. A string appears between the two pinch points.
-6. Stretch your hands farther apart for lower bass. Move them closer for higher notes.
-7. Flick an index finger quickly to pluck the string. Adjust Music volume in the app.
+2. Start the camera. Your hand skeletons should appear in the preview and virtual-camera feed.
+3. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
+4. Pinch your thumb and index finger together on each hand. A string appears between the two pinch points.
+5. Stretch your hands farther apart for lower bass. Move them closer for higher notes.
+6. Flick an index finger quickly to pluck the string. Adjust Music volume in the app.
 
 The first time you enable Music Mode, Windows may ask you to allow microphone/audio-device related access depending on your audio drivers. The app plays synthesized sound through the PC's normal audio output.
 
