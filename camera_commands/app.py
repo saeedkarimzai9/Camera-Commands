@@ -1,5 +1,7 @@
 import math
 import queue
+from pathlib import Path
+import queue
 import threading
 import time
 import tkinter as tk
@@ -17,10 +19,19 @@ except Exception:
 
 try:
     import mediapipe as mp
-    MEDIAPIPE_AVAILABLE = True
+    MEDIAPIPE_AVAILABLE = hasattr(mp, "tasks")
 except Exception:
     mp = None
     MEDIAPIPE_AVAILABLE = False
+
+MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "hand_landmarker.task"
+HAND_CONNECTIONS = (
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (5, 9), (9, 10), (10, 11), (11, 12),
+    (9, 13), (13, 14), (14, 15), (15, 16),
+    (13, 17), (0, 17), (17, 18), (18, 19), (19, 20),
+)
 
 try:
     import sounddevice as sd
@@ -179,7 +190,9 @@ class CameraCommands:
         ).pack(anchor="w", pady=(5, 2))
 
         if not MEDIAPIPE_AVAILABLE:
-            ttk.Label(outer, text="Install mediapipe to use hand tracking.", foreground="#a55").pack(anchor="w")
+            ttk.Label(outer, text="MediaPipe Tasks is unavailable. Re-run run_windows.bat.", foreground="#a55").pack(anchor="w")
+        elif not MODEL_PATH.is_file():
+            ttk.Label(outer, text="Hand model missing. Close the app and re-run run_windows.bat.", foreground="#a55").pack(anchor="w")
         if not SOUNDDEVICE_AVAILABLE:
             ttk.Label(outer, text="Install sounddevice to hear the virtual string.", foreground="#a55").pack(anchor="w")
 
@@ -271,11 +284,11 @@ class CameraCommands:
             self.synth.volume = float(self.music_volume.get())
 
     def toggle_hand_tracking(self):
-        if self.hand_tracking.get() and not MEDIAPIPE_AVAILABLE:
+        if self.hand_tracking.get() and (not MEDIAPIPE_AVAILABLE or not MODEL_PATH.is_file()):
             self.hand_tracking.set(False)
             messagebox.showerror(
                 "Hand tracking unavailable",
-                "MediaPipe is not installed. Run the updated run_windows.bat to install it."
+                "MediaPipe Tasks or its hand model is missing. Close the app and run run_windows.bat again."
             )
             return
         if self.hand_tracking.get():
@@ -354,20 +367,18 @@ class CameraCommands:
     def _point(landmark, width, height):
         return (int(landmark.x * width), int(landmark.y * height))
 
-    def _draw_hand_skeleton(self, frame, hand_landmarks):
+    def _draw_hand_skeleton(self, frame, landmarks):
         height, width = frame.shape[:2]
-        connections = mp.solutions.hands.HAND_CONNECTIONS
-        points = [self._point(point, width, height) for point in hand_landmarks.landmark]
-        for start, end in connections:
+        points = [self._point(point, width, height) for point in landmarks]
+        for start, end in HAND_CONNECTIONS:
             cv2.line(frame, points[start], points[end], (80, 220, 255), 2, cv2.LINE_AA)
         for point in points:
             cv2.circle(frame, point, 4, (255, 170, 40), -1, cv2.LINE_AA)
         return points
 
-    def _handle_hands(self, frame, hands_result):
+    def _handle_hands(self, frame, hand_landmarks_list):
         height, width = frame.shape[:2]
-        hands = hands_result.multi_hand_landmarks or []
-        hand_points = [self._draw_hand_skeleton(frame, hand) for hand in hands]
+        hand_points = [self._draw_hand_skeleton(frame, hand) for hand in (hand_landmarks_list or [])]
 
         # A clap is detected when two palm centers rapidly move together.
         if len(hand_points) >= 2:
@@ -436,21 +447,29 @@ class CameraCommands:
         hand_detector = None
         hand_frame_count = 0
         cached_hands_result = None
+        last_detection_timestamp_ms = 0
         try:
             # Keep OpenCV from starting a large worker pool on modest CPUs.
             cv2.setNumThreads(1)
             while self.running:
                 # Allow hand tracking to be switched on or off while the camera is running.
                 if self.hand_tracking.get() and hand_detector is None and MEDIAPIPE_AVAILABLE:
-                    hand_detector = mp.solutions.hands.Hands(
-                        static_image_mode=False,
-                        max_num_hands=2,
-                        model_complexity=0,
-                        min_detection_confidence=0.60,
+                    if not MODEL_PATH.is_file():
+                        raise RuntimeError(
+                            f"Hand model not found: {MODEL_PATH}. Close the app and run run_windows.bat."
+                        )
+                    options = mp.tasks.vision.HandLandmarkerOptions(
+                        base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH)),
+                        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+                        num_hands=2,
+                        min_hand_detection_confidence=0.60,
+                        min_hand_presence_confidence=0.50,
                         min_tracking_confidence=0.50,
                     )
+                    hand_detector = mp.tasks.vision.HandLandmarker.create_from_options(options)
                     hand_frame_count = 0
                     cached_hands_result = None
+                    last_detection_timestamp_ms = 0
                 elif not self.hand_tracking.get() and hand_detector is not None:
                     hand_detector.close()
                     hand_detector = None
@@ -486,9 +505,15 @@ class CameraCommands:
                         detect_h = max(1, int(h * scale))
                         detect_frame = cv2.resize(frame, (detect_w, detect_h), interpolation=cv2.INTER_AREA) if scale < 1.0 else frame
                         rgb = cv2.cvtColor(detect_frame, cv2.COLOR_BGR2RGB)
-                        cached_hands_result = hand_detector.process(rgb)
+                        mp_image = mp.Image(
+                            image_format=mp.ImageFormat.SRGB,
+                            data=rgb,
+                        )
+                        timestamp_ms = max(int(time.monotonic() * 1000), last_detection_timestamp_ms + 1)
+                        last_detection_timestamp_ms = timestamp_ms
+                        cached_hands_result = hand_detector.detect_for_video(mp_image, timestamp_ms)
                     if cached_hands_result is not None:
-                        self._handle_hands(frame, cached_hands_result)
+                        self._handle_hands(frame, cached_hands_result.hand_landmarks)
 
                 processed = self._process(frame)
                 self._queue_preview_frame(processed)
