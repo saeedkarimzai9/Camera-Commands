@@ -10,7 +10,7 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 - Camera device selection
 - **Built-in live preview window:** opens automatically when the camera starts and shows the processed feed, including effects and hand landmarks; no Discord or other app is needed to check it
 - Optional global mouse controls: left click freezes; right click resumes
-- **Hand tracking:** MediaPipe detects up to two hands and draws all 21 landmarks on each hand
+- **Hand tracking:** MediaPipe Tasks detects up to two hands and draws all 21 landmarks on each hand
 - **Performance-friendly tracking:** detection uses a reduced-size image and runs once every three camera frames to reduce CPU load and help prevent camera freezes
 - **Clap gesture:** bring your hands together quickly to toggle Music Mode on or off
 - **Virtual string instrument:** pinch thumb and index finger on both hands to create a visible string between them
@@ -34,12 +34,13 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 
 ## Use hand tracking and Music Mode
 
-1. Turn on **Track hands (21 landmarks per hand)**.
-2. Start the camera. Your hand skeletons should appear in the video sent to the virtual camera.
-3. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
-4. Pinch your thumb and index finger together on each hand. A string appears between the two pinch points.
-5. Stretch your hands farther apart for lower bass. Move them closer for higher notes.
-6. Flick an index finger quickly to pluck the string. Adjust Music volume in the app.
+1. Run `run_windows.bat` once while connected to the internet. It installs the packages and downloads the official hand-landmarker model automatically.
+2. Turn on **Track hands (21 landmarks per hand)**.
+3. Start the camera. Your hand skeletons should appear in the preview and virtual-camera feed.
+4. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
+5. Pinch your thumb and index finger together on each hand. A string appears between the two pinch points.
+6. Stretch your hands farther apart for lower bass. Move them closer for higher notes.
+7. Flick an index finger quickly to pluck the string. Adjust Music volume in the app.
 
 The first time you enable Music Mode, Windows may ask you to allow microphone/audio-device related access depending on your audio drivers. The app plays synthesized sound through the PC's normal audio output.
 
@@ -53,7 +54,8 @@ Start OBS Virtual Camera before pressing **Start camera** in Camera Commands. Th
 - **No hand skeleton:** Enable hand tracking before or while the camera is running, make sure your hands are visible, and improve the lighting.
 - **Hand tracking slows or freezes video:** The detector now runs on a smaller image every third frame. If it still struggles, disable hand tracking or reduce your webcam resolution in Windows camera settings.
 - **Music Mode has no sound:** Check the Windows output device and app volume. Confirm that `sounddevice` installed successfully.
-- **MediaPipe installation fails:** Install a supported 64-bit Python version, then run `run_windows.bat` again.
+- **Hand tracking says the model is missing:** Close the app and run `run_windows.bat` with an internet connection so it can download the model.
+- **MediaPipe installation fails:** Use 64-bit Python 3.11, 3.12, or 3.13, then run `run_windows.bat` again.
 - **Black preview:** Check the selected camera index and close other apps that may be using the webcam.
 - **Camera permission error:** Allow desktop apps to use the camera in Windows Settings > Privacy & security > Camera.
 
