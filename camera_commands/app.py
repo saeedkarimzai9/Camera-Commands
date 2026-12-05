@@ -8,7 +8,17 @@ from tkinter import ttk, messagebox
 
 import cv2
 import numpy as np
-import pyvirtualcam
+
+# Virtual-camera support is optional: Windows Application Control can block
+# pyvirtualcam's native OBS DLL even when the rest of the app is safe to run.
+try:
+    import pyvirtualcam
+    PYVIRTUALCAM_AVAILABLE = True
+    PYVIRTUALCAM_ERROR = None
+except Exception as exc:
+    pyvirtualcam = None
+    PYVIRTUALCAM_AVAILABLE = False
+    PYVIRTUALCAM_ERROR = str(exc)
 
 try:
     from pynput import mouse
@@ -381,22 +391,23 @@ class CameraCommands:
             messagebox.showerror("Camera error", "The camera opened but did not return a frame.")
             return
         height, width = frame.shape[:2]
-        try:
-            virtual_cam = pyvirtualcam.Camera(width=width, height=height, fps=30, print_fps=False)
-        except Exception as exc:
-            cap.release()
-            messagebox.showerror(
-                "Virtual camera unavailable",
-                "Could not connect to a virtual camera.\n\nStart OBS Virtual Camera, then try again.\n\n"
-                f"Details: {exc}"
-            )
-            return
+        virtual_cam = None
+        virtual_error = PYVIRTUALCAM_ERROR if not PYVIRTUALCAM_AVAILABLE else None
+        if PYVIRTUALCAM_AVAILABLE:
+            try:
+                virtual_cam = pyvirtualcam.Camera(width=width, height=height, fps=30, print_fps=False)
+            except Exception as exc:
+                virtual_error = str(exc)
         self.cap = cap
         self.virtual_cam = virtual_cam
         self.running = True
         self.frozen = False
         self.frozen_frame = None
-        self.status.set(f"Running: camera {index} → {virtual_cam.device}")
+        if virtual_cam is not None:
+            self.status.set(f"Running: camera {index} → {virtual_cam.device}")
+        else:
+            self.status.set("Preview-only mode: webcam and effects are running, but virtual-camera output is blocked. "
+                            f"Windows/pyvirtualcam: {virtual_error}")
         self._open_preview()
         self.worker = threading.Thread(target=self._video_loop, daemon=True)
         self.worker.start()
@@ -721,8 +732,11 @@ class CameraCommands:
                     if frame is not None:
                         preview_frame = self._process(frame)
                         self._queue_preview_frame(preview_frame)
-                        self.virtual_cam.send(cv2.cvtColor(preview_frame, cv2.COLOR_BGR2RGB))
-                        self.virtual_cam.sleep_until_next_frame()
+                        if self.virtual_cam is not None:
+                            self.virtual_cam.send(cv2.cvtColor(preview_frame, cv2.COLOR_BGR2RGB))
+                            self.virtual_cam.sleep_until_next_frame()
+                        else:
+                            time.sleep(1.0 / 30.0)
                     else:
                         time.sleep(0.01)
                     continue
@@ -757,8 +771,11 @@ class CameraCommands:
 
                 processed = self._process(frame)
                 self._queue_preview_frame(processed)
-                self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
-                self.virtual_cam.sleep_until_next_frame()
+                if self.virtual_cam is not None:
+                    self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
+                    self.virtual_cam.sleep_until_next_frame()
+                else:
+                    time.sleep(1.0 / 30.0)
         except Exception as exc:
             self.worker_error = str(exc)
         finally:
