@@ -1,48 +1,62 @@
 # Camera Commands
 
-A small Windows desktop controller for a webcam or capture device. It applies effects and sends the processed video to a virtual camera, so apps such as Discord, Zoom, and browsers can select it as their camera.
+A Windows desktop webcam effects app that sends processed video to a virtual camera for Discord, Zoom, browsers, and other apps.
 
 ## Features
 
 - Pixelate effect with adjustable block size
 - Invert colors
-- Freeze / unfreeze controls
-- Single-frame stepping while frozen
+- Freeze / unfreeze controls and single-frame stepping
 - Camera device selection
-- Optional global mouse controls: left mouse button freezes the output; right mouse button resumes live video
-- Keyboard shortcuts: F advances one frame while frozen, Space toggles freeze, Esc quits
+- Optional global mouse controls: left click freezes; right click resumes
+- **Hand tracking:** MediaPipe detects up to two hands and draws all 21 landmarks on each hand
+- **Clap gesture:** bring your hands together quickly to toggle Music Mode on or off
+- **Virtual string instrument:** pinch thumb and index finger on both hands to create a visible string between them
+- **Bass pitch control:** stretch your hands farther apart for a deeper bass note; bring them closer for a higher note
+- **Pluck sound:** flick an index finger quickly to pluck the virtual string
+- Local synthesized audio; no paid API or internet connection is used by the hand-music feature
 
-## Important: virtual camera setup
+## Requirements
 
-Install OBS Studio and start OBS Virtual Camera (or install another compatible virtual-camera driver) before launching this app. This program sends frames to that virtual camera using pyvirtualcam; it does not install a camera driver itself.
+- Windows 10/11
+- Python 3.10 or newer (a Python version with compatible MediaPipe wheels)
+- OBS Studio with OBS Virtual Camera
 
-## Install (Windows 10/11)
+## Install (Windows)
 
-1. Install Python 3.10 or newer from https://www.python.org/downloads/ . During setup, enable Add Python to PATH.
-2. Install OBS Studio from https://obsproject.com/ .
+1. Install Python from https://www.python.org/downloads/ and enable **Add Python to PATH**.
+2. Install OBS Studio from https://obsproject.com/ and start **OBS Virtual Camera**.
 3. Download or clone this repository.
-4. Double-click run_windows.bat.
-5. In the app, choose your camera and press Start camera.
-6. In OBS, Discord, Zoom, or another app, choose OBS Virtual Camera as the camera.
+4. Double-click `run_windows.bat`. It creates a virtual environment and installs the packages in `requirements.txt`.
+5. In Camera Commands, choose your camera and press **Start camera**.
 
-The first launch installs the Python packages from requirements.txt.
+## Use hand tracking and Music Mode
 
-## Controls
+1. Turn on **Track hands (21 landmarks per hand)**.
+2. Start the camera. Your hand skeletons should appear in the video sent to the virtual camera.
+3. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
+4. Pinch your thumb and index finger together on each hand. A string appears between the two pinch points.
+5. Stretch your hands farther apart for lower bass. Move them closer for higher notes.
+6. Flick an index finger quickly to pluck the string. Adjust Music volume in the app.
 
-- Click Freeze to hold the current output frame.
-- Click Unfreeze to return to live video.
-- While frozen, click Step 1 frame or press F to advance one input frame and remain frozen.
-- Turn on Global mouse controls to use the left and right mouse buttons anywhere: left = freeze, right = unfreeze.
+The first time you enable Music Mode, Windows may ask you to allow microphone/audio-device related access depending on your audio drivers. The app plays synthesized sound through the PC's normal audio output.
 
-The mouse controls are optional because they capture global mouse clicks while enabled. Turn them off if they interfere with other apps.
+## Virtual camera setup
+
+Start OBS Virtual Camera before pressing **Start camera** in Camera Commands. This app uses `pyvirtualcam` to send frames to an existing virtual-camera driver; it does not install a camera driver itself. In Discord, Zoom, or another app, select **OBS Virtual Camera**.
 
 ## Troubleshooting
 
-- No virtual camera found: Start OBS Virtual Camera first. If pyvirtualcam cannot connect, check that OBS Virtual Camera is installed and running.
-- Black preview: Check the selected camera index and close other apps that may be using the webcam.
-- Camera busy: Close apps currently using the webcam, then restart Camera Commands.
-- Permission error: Allow desktop apps to use the camera in Windows Settings > Privacy & security > Camera.
+- **Virtual camera unavailable:** Start OBS Virtual Camera in OBS, then restart the camera in this app.
+- **No hand skeleton:** Enable hand tracking before or while the camera is running, make sure your hands are visible, and improve the lighting.
+- **Music Mode has no sound:** Check the Windows output device and app volume. Confirm that `sounddevice` installed successfully.
+- **MediaPipe installation fails:** Install a supported 64-bit Python version, then run `run_windows.bat` again.
+- **Black preview:** Check the selected camera index and close other apps that may be using the webcam.
+- **Camera permission error:** Allow desktop apps to use the camera in Windows Settings > Privacy & security > Camera.
 
-## Notes
+## Controls
 
-This is a starter project. Camera device indices and virtual-camera support depend on the Windows drivers installed on your PC.
+- **Freeze / Unfreeze:** use the buttons or press Space to toggle.
+- **Step frame:** press F while frozen.
+- **Quit:** press Esc.
+- **Global mouse controls:** optional; left click freezes and right click resumes. Turn this off if it interferes with other apps.
