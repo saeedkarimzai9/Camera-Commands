@@ -132,6 +132,8 @@ class CameraCommands:
         self.previous_index_tips = {}
         self.synth = StringSynth()
         self.preview_queue = queue.Queue(maxsize=1)
+        self.ui_actions = queue.Queue()
+        self.worker_error = None
         self.preview_window = None
         self.preview_label = None
         self.preview_photo = None
@@ -255,6 +257,30 @@ class CameraCommands:
                 pass
 
     def _preview_tick(self):
+        while True:
+            try:
+                action, value = self.ui_actions.get_nowait()
+            except queue.Empty:
+                break
+            if action == "music":
+                self._set_music_mode(value)
+            elif action == "freeze":
+                self.freeze()
+            elif action == "unfreeze":
+                self.unfreeze()
+
+        if self.worker_error:
+            error = self.worker_error
+            self.worker_error = None
+            self.running = False
+            if self.cap is not None:
+                self.cap.release()
+                self.cap = None
+            if self.virtual_cam is not None:
+                self.virtual_cam.close()
+                self.virtual_cam = None
+            self.status.set(f"Camera stopped because of an error: {error}")
+
         try:
             frame = self.preview_queue.get_nowait()
         except queue.Empty:
@@ -389,7 +415,7 @@ class CameraCommands:
                        and palm_distance < self.previous_palm_distance - 0.025)
             if palm_distance < 0.16 and closing and now - self.last_clap_time > 1.4:
                 self.last_clap_time = now
-                self.root.after(0, self._set_music_mode, not self.music_mode)
+                self.ui_actions.put(("music", not self.music_mode))
             self.previous_palm_distance = palm_distance
         else:
             self.previous_palm_distance = None
@@ -519,7 +545,7 @@ class CameraCommands:
                 self.virtual_cam.send(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
                 self.virtual_cam.sleep_until_next_frame()
         except Exception as exc:
-            self.root.after(0, self.status.set, f"Camera/hand tracking error: {exc}")
+            self.worker_error = str(exc)
         finally:
             if hand_detector is not None:
                 hand_detector.close()
@@ -569,9 +595,9 @@ class CameraCommands:
         if not pressed:
             return
         if button == mouse.Button.left:
-            self.root.after(0, self.freeze)
+            self.ui_actions.put(("freeze", None))
         elif button == mouse.Button.right:
-            self.root.after(0, self.unfreeze)
+            self.ui_actions.put(("unfreeze", None))
 
     def stop(self):
         self.running = False
