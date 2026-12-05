@@ -143,6 +143,7 @@ class CameraCommands:
         self.persistent_strings = []
         self.active_string = None
         self.was_two_pinching = False
+        self.string_release_frames = 0
         self.string_hover_active = set()
         self.menu_anchor = None
         self.menu_open = False
@@ -197,8 +198,7 @@ class CameraCommands:
         ttk.Button(buttons, text="Unfreeze", command=self.unfreeze).pack(side="left", expand=True, fill="x", padx=4)
         ttk.Button(buttons, text="Step 1 frame", command=self.step_frame).pack(side="left", expand=True, fill="x", padx=(4, 0))
 
-        ttk.Separator(outer).pack(fill="x", pady=10)
-        ttk.Label(outer, text="HAND TRACKING + MUSIC", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        ttk.Separator(outer).pack(fill="x", pady=10)        ttk.Label(outer, text="HAND TRACKING + MUSIC", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         ttk.Checkbutton(outer, text="Track hands (21 landmarks per hand)",
                         variable=self.hand_tracking, command=self.toggle_hand_tracking).pack(anchor="w", pady=3)
         self.music_label = ttk.Label(outer, text="Music mode: OFF • Clap to toggle it")
@@ -354,6 +354,7 @@ class CameraCommands:
         self.persistent_strings.clear()
         self.active_string = None
         self.was_two_pinching = False
+        self.string_release_frames = 0
         self.string_hover_active.clear()
         self.menu_anchor = None
         self.menu_open = False
@@ -397,8 +398,7 @@ class CameraCommands:
             try:
                 virtual_cam = pyvirtualcam.Camera(width=width, height=height, fps=30, print_fps=False)
             except Exception as exc:
-                virtual_error = str(exc)
-        self.cap = cap
+                virtual_error = str(exc)        self.cap = cap
         self.virtual_cam = virtual_cam
         self.running = True
         self.frozen = False
@@ -585,7 +585,9 @@ class CameraCommands:
         pinch_points = [point for pinched, point in hand_pinches if pinched]
         two_pinching = len(pinch_points) == 2
 
-        # Releasing both pinches saves the new string and records an undo point.
+        # A brief MediaPipe tracking dropout must not count as a release.
+        # Keep the active string while either hand is missing, and only save it
+        # after both hands are visible and the open-hand state is stable.
         if two_pinching:
             start_pt = tuple(np.round(pinch_points[0]).astype(int))
             end_pt = tuple(np.round(pinch_points[1]).astype(int))
@@ -595,15 +597,25 @@ class CameraCommands:
                 normalized = min(1.0, max(0.0, length_px / max(1.0, math.hypot(width, height))))
                 frequency = 1100.0 * ((65.0 / 1100.0) ** normalized)
                 self.active_string = (start_pt, end_pt, frequency)
+            self.was_two_pinching = True
+            self.string_release_frames = 0
         elif self.was_two_pinching and self.active_string is not None:
-            self.undo_stack.append(list(self.persistent_strings))
-            if len(self.undo_stack) > 80:
-                self.undo_stack.pop(0)
-            self.redo_stack.clear()
-            self.persistent_strings.append(self.active_string)
-            self.active_string = None
-            self.string_hover_active.clear()
-        self.was_two_pinching = two_pinching
+            if len(hand_pinches) == 2:
+                self.string_release_frames += 1
+            else:
+                # One or both hands disappeared from tracking. Wait for them.
+                self.string_release_frames = 0
+
+            if self.string_release_frames >= 4:
+                self.undo_stack.append(list(self.persistent_strings))
+                if len(self.undo_stack) > 80:
+                    self.undo_stack.pop(0)
+                self.redo_stack.clear()
+                self.persistent_strings.append(self.active_string)
+                self.active_string = None
+                self.was_two_pinching = False
+                self.string_release_frames = 0
+                self.string_hover_active.clear()
 
         palette = [
             (255, 105, 210), (80, 220, 255), (130, 255, 120),
@@ -798,65 +810,3 @@ class CameraCommands:
         if not self.running or not self.frozen:
             self.status.set("Start the camera and freeze it before stepping frames.")
             return
-        ok, frame = self.cap.read()
-        if ok:
-            with self.lock:
-                self.frozen_frame = frame.copy()
-                self.latest_frame = frame.copy()
-            self.status.set("Advanced exactly one frame. Still frozen.")
-
-    def toggle_freeze(self):
-        self.unfreeze() if self.frozen else self.freeze()
-
-    def toggle_mouse(self):
-        if not PYNPUT_AVAILABLE:
-            self.global_mouse.set(False)
-            return
-        if self.global_mouse.get():
-            if self.mouse_listener is None:
-                self.mouse_listener = mouse.Listener(on_click=self._on_mouse_click)
-                self.mouse_listener.start()
-            self.status.set("Global mouse controls on: left freezes, right resumes.")
-        else:
-            if self.mouse_listener is not None:
-                self.mouse_listener.stop()
-                self.mouse_listener = None
-            self.status.set("Global mouse controls off.")
-
-    def _on_mouse_click(self, x, y, button, pressed):
-        if not pressed:
-            return
-        if button == mouse.Button.left:
-            self.ui_actions.put(("freeze", None))
-        elif button == mouse.Button.right:
-            self.ui_actions.put(("unfreeze", None))
-
-    def stop(self):
-        self.running = False
-        if self.music_mode:
-            self._set_music_mode(False)
-        if self.worker and self.worker.is_alive():
-            self.worker.join(timeout=1.5)
-        if self.cap is not None:
-            self.cap.release()
-            self.cap = None
-        if self.virtual_cam is not None:
-            self.virtual_cam.close()
-            self.virtual_cam = None
-        self.frozen = False
-        self.status.set("Stopped")
-
-    def close(self):
-        if self.mouse_listener is not None:
-            self.mouse_listener.stop()
-            self.mouse_listener = None
-        self.stop()
-        self.synth.stop()
-        self._close_preview()
-        self.root.destroy()
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    app = CameraCommands(root)
-    root.mainloop()
