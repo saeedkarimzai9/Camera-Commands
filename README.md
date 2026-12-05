@@ -8,6 +8,7 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 - Invert colors
 - Freeze / unfreeze controls and single-frame stepping
 - Camera device selection
+- **Built-in live preview window:** opens automatically when the camera starts and shows the processed feed, including effects and hand landmarks; no Discord or other app is needed to check it
 - Optional global mouse controls: left click freezes; right click resumes
 - **Hand tracking:** MediaPipe detects up to two hands and draws all 21 landmarks on each hand
 - **Performance-friendly tracking:** detection uses a reduced-size image and runs once every three camera frames to reduce CPU load and help prevent camera freezes
