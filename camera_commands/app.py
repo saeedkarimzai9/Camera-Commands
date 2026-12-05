@@ -458,6 +458,8 @@ class CameraCommands:
 
     def stop(self):
         self.running = False
+        if self.music_mode:
+            self._set_music_mode(False)
         if self.worker and self.worker.is_alive():
             self.worker.join(timeout=1.5)
         if self.cap is not None:
