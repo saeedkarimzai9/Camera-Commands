@@ -137,6 +137,9 @@ class CameraCommands:
         self.menu_anchor = None
         self.menu_open = False
         self.menu_hover = None
+        self.menu_open_started = 0.0
+        self.single_pinch_since = None
+        self.pinch_states = {}
         self.undo_stack = []
         self.redo_stack = []
         self.sound_menu = False
@@ -488,22 +491,38 @@ class CameraCommands:
             return
 
         hand_pinches = []
-        for points in hand_points[:2]:
+        for hand_id, points in enumerate(hand_points[:2]):
             thumb_tip = np.array(points[4], dtype=np.float32)
             index_tip = np.array(points[8], dtype=np.float32)
-            pinch_distance = float(np.linalg.norm(thumb_tip - index_tip) / max(width, height))
-            hand_pinches.append((pinch_distance < 0.065, (thumb_tip + index_tip) / 2.0))
+            # Scale the pinch gap to the user's palm, so camera distance and hand size
+            # do not make ordinary hand poses trigger the menu.
+            palm_width = float(np.linalg.norm(np.array(points[5], dtype=np.float32) -
+                                              np.array(points[17], dtype=np.float32)))
+            pinch_ratio = float(np.linalg.norm(thumb_tip - index_tip) / max(1.0, palm_width))
+            was_pinched = self.pinch_states.get(hand_id, False)
+            pinched = pinch_ratio < (0.30 if was_pinched else 0.23)
+            self.pinch_states[hand_id] = pinched
+            hand_pinches.append((pinched, (thumb_tip + index_tip) / 2.0))
 
         now = time.monotonic()
-        menu_gesture = len(hand_pinches) == 1 and hand_pinches[0][0]
-        if len(hand_pinches) == 2:
-            menu_gesture = hand_pinches[0][0] != hand_pinches[1][0]
-        menu_hand = next((point for pinched, point in hand_pinches if pinched), None)
+        pinched_hands = [point for pinched, point in hand_pinches if pinched]
+        # A single-hand menu needs a deliberate hold. If both hands pinch, the
+        # two-hand string gesture always wins immediately.
+        menu_candidate = len(pinched_hands) == 1
+        if menu_candidate:
+            if self.single_pinch_since is None:
+                self.single_pinch_since = now
+        else:
+            self.single_pinch_since = None
+        menu_gesture = (menu_candidate and self.single_pinch_since is not None
+                        and now - self.single_pinch_since >= 0.42)
+        menu_hand = pinched_hands[0] if menu_gesture else None
 
         if menu_gesture and menu_hand is not None:
             moving = menu_hand
             if not self.menu_open:
                 self.menu_open = True
+                self.menu_open_started = now
                 self.menu_anchor = tuple(np.round(moving).astype(int))
                 self.menu_hover = None
             dx = float(moving[0] - self.menu_anchor[0])
@@ -527,13 +546,23 @@ class CameraCommands:
         if self.menu_open and self.menu_anchor is not None:
             center = self.menu_anchor
             options = ["MUTE", "VOL-", "VOL+", "BACK"] if self.sound_menu else ["UNDO", "REDO", "REMOVE", "CLEAR", "SOUND"]
-            cv2.circle(frame, center, 92, (28, 28, 35), -1, cv2.LINE_AA)
-            cv2.circle(frame, center, 92, (235, 235, 245), 2, cv2.LINE_AA)
+            elapsed = max(0.0, now - self.menu_open_started)
+            pulse = 4.0 * (0.5 + 0.5 * math.sin(elapsed * 5.5))
+            radius = int(92 + pulse)
+            orbit = elapsed * 0.22
+            cv2.circle(frame, center, radius + 9, (90, 65, 150), 2, cv2.LINE_AA)
+            cv2.circle(frame, center, radius, (28, 28, 35), -1, cv2.LINE_AA)
+            cv2.circle(frame, center, radius, (235, 235, 245), 2, cv2.LINE_AA)
+            cv2.circle(frame, center, 9, (190, 150, 255), -1, cv2.LINE_AA)
             for index, label in enumerate(options):
-                angle = -math.pi + index * (2 * math.pi / len(options))
+                angle = -math.pi + index * (2 * math.pi / len(options)) + orbit
                 point = (int(center[0] + 68 * math.cos(angle)), int(center[1] + 68 * math.sin(angle)))
-                color = (70, 220, 130) if self.menu_hover == label else (220, 220, 230)
-                cv2.circle(frame, point, 25, color, -1, cv2.LINE_AA)
+                selected = self.menu_hover == label
+                color = (70, 220, 130) if selected else (220, 220, 230)
+                dot_radius = 29 if selected else 24
+                if selected:
+                    cv2.circle(frame, point, 36, (80, 170, 110), 2, cv2.LINE_AA)
+                cv2.circle(frame, point, dot_radius, color, -1, cv2.LINE_AA)
                 size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.36, 1)[0]
                 cv2.putText(frame, label, (point[0] - size[0] // 2, point[1] + 4),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.36, (20, 20, 25), 1, cv2.LINE_AA)
