@@ -13,9 +13,9 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 - **Hand tracking:** MediaPipe Tasks detects up to two hands and draws all 21 landmarks on each hand
 - **Performance-friendly tracking:** detection uses a reduced-size image and runs once every three camera frames to reduce CPU load and help prevent camera freezes
 - **Clap gesture:** bring your hands together quickly to toggle Music Mode on or off
-- **Virtual string instrument:** pinch thumb and index finger on both hands to create a visible string between them
-- **Bass pitch control:** stretch your hands farther apart for a deeper bass note; bring them closer for a higher note
-- **Pluck sound:** flick an index finger quickly to pluck the virtual string
+- **Multi-string instrument:** pinch thumb and index finger on both hands, stretch to any on-screen length, then release to save a curved string. Repeat to add as many strings as you want
+- **Independent string pitches:** each string keeps its own pitch based on the length you choose; longer strings sound lower and shorter strings sound higher
+- **Hover-to-play:** move an index fingertip over any saved string to play it; move away and return to trigger it again
 - Local synthesized audio; no paid API or internet connection is used by the hand-music feature
 
 ## Requirements
@@ -37,9 +37,9 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 1. Turn on **Track hands (21 landmarks per hand)**.
 2. Start the camera. Your hand skeletons should appear in the preview and virtual-camera feed.
 3. Clap by bringing both hands together quickly to turn Music Mode on. Clap again to turn it off.
-4. Pinch your thumb and index finger together on both hands and stretch to set the string's length and pitch. Release both pinches: the string stays anchored in the preview. Move an index fingertip over the line to pluck it; move away and hover over it again to play another note.
-5. Stretch your hands farther apart for lower bass. Move them closer for higher notes. The string remains in place after you release your fingers until Music Mode is turned off.
-6. Flick an index finger quickly to pluck the string. Adjust Music volume in the app.
+4. Pinch your thumb and index finger together on both hands. Stretch to the length you want, then release both pinches to save the string.
+5. Repeat the pinch-and-release gesture to add more strings. Each saved string stays in place until Music Mode is turned off.
+6. Longer strings have a deeper pitch; shorter strings have a higher pitch. Hover an index fingertip over any string to play it. Move away and hover again to play it again. Adjust Music volume in the app.
 
 The first time you enable Music Mode, Windows may ask you to allow microphone/audio-device related access depending on your audio drivers. The app plays synthesized sound through the PC's normal audio output.
 
