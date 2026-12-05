@@ -9,6 +9,7 @@ A Windows desktop webcam effects app that sends processed video to a virtual cam
 - Freeze / unfreeze controls and single-frame stepping
 - Camera device selection
 - **Built-in live preview window:** opens automatically when the camera starts and shows the processed feed, including effects and hand landmarks; no Discord or other app is needed to check it
+- **Preview-only fallback:** if Windows Application Control blocks the optional `pyvirtualcam` native DLL, the webcam preview, effects, hand tracking, and local music can still run; virtual-camera output is disabled until Windows permits the DLL
 - Optional global mouse controls: left click freezes; right click resumes
 - **Hand tracking:** MediaPipe Tasks detects up to two hands and draws all 21 landmarks on each hand
 - **Performance-friendly tracking:** detection uses a reduced-size image and runs once every three camera frames to reduce CPU load and help prevent camera freezes
@@ -53,7 +54,7 @@ Start OBS Virtual Camera before pressing **Start camera** in Camera Commands. Th
 
 ## Troubleshooting
 
-- **Virtual camera unavailable:** Start OBS Virtual Camera in OBS, then restart the camera in this app.
+- **Virtual camera unavailable / Windows blocks `_native_windows_obs`:** Camera Commands now falls back to preview-only mode instead of crashing. The live preview and local features still work, but Discord/OBS output will not be available. Windows Application Control is blocking the native `pyvirtualcam` DLL; do not disable Windows security globally. Check Windows Security > App & browser control > Smart App Control or your organization's App Control policy, and only allow a file if you can verify its source and trust it. Start OBS Virtual Camera in OBS after the DLL is permitted.
 - **No hand skeleton:** Enable hand tracking before or while the camera is running, make sure your hands are visible, and improve the lighting.
 - **Hand tracking slows or freezes video:** The detector now runs on a smaller image every third frame. If it still struggles, disable hand tracking or reduce your webcam resolution in Windows camera settings.
 - **Music Mode has no sound:** Check the Windows output device and app volume. Confirm that `sounddevice` installed successfully.
